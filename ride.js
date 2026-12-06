@@ -41,12 +41,19 @@ setProgress(10);
 // ── Texture loader ────────────────────────────────────────────
 const tl = new THREE.TextureLoader();
 let texLoaded = 0;
+const textureAnisotropy = Math.min(4, renderer.capabilities.getMaxAnisotropy());
 const TEX_TOTAL = 11; // sun + 8 planets + moon + milkyway
 
 function tex(url) {
     return new Promise(resolve => {
         tl.load(url,
-            t => { t.colorSpace = THREE.SRGBColorSpace; texLoaded++; setProgress(10 + (texLoaded / TEX_TOTAL) * 70); resolve(t); },
+            texture => {
+                texture.colorSpace = THREE.SRGBColorSpace;
+                texture.anisotropy = textureAnisotropy;
+                texLoaded++;
+                setProgress(10 + (texLoaded / TEX_TOTAL) * 70);
+                resolve(texture);
+            },
             undefined,
             () => { texLoaded++; setProgress(10 + (texLoaded / TEX_TOTAL) * 70); resolve(null); }
         );
@@ -76,8 +83,9 @@ if (milkyTex) {
 }
 
 // ── Lighting ──────────────────────────────────────────────────
-scene.add(new THREE.AmbientLight(0x111111, 1));
-const sunLight = new THREE.PointLight(0xffffff, 3, 4000);
+scene.add(new THREE.HemisphereLight(0xc6d4ff, 0x57617d, 0.38));
+// Compressed orbit distances are display units. Keep solar illumination readable across them.
+const sunLight = new THREE.PointLight(0xfff8ed, 2.35, 0, 0);
 scene.add(sunLight);
 
 // ── Sun ───────────────────────────────────────────────────────
@@ -86,10 +94,6 @@ const sunMat = new THREE.MeshBasicMaterial({ map: sunTex || undefined, color: su
 const sun = new THREE.Mesh(new THREE.SphereGeometry(SUN_R, 64, 64), sunMat);
 scene.add(sun);
 scene.add(atmosphere(THREE, SUN_R * 1.08, 0xff8c37, 0.85));
-
-// Sun corona glow (additive sprite)
-const sunGlowLight = new THREE.PointLight(0xffcc44, 1.5, 1500);
-scene.add(sunGlowLight);
 
 // ── Planet data ───────────────────────────────────────────────
 // [name, texture, radiusRatio vs Sun, semi-major axis AU, inclination°, hasRings]
