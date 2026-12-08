@@ -58,6 +58,9 @@
             transition: background 0.2s, color 0.2s;
             letter-spacing: 0.04em;
         }
+        #flyby-target { max-width: 138px; background: #1b1728; font-family: inherit; }
+        #flyby-target:focus-visible { outline: 2px solid #d8caff; outline-offset: 2px; }
+        #label[data-flyby] { color: #f2edff; text-shadow: 0 1px 5px #07040e; }
         .btn:hover, .btn.active {
             background: rgba(255,255,255,0.2);
             color: #fff;
@@ -108,6 +111,10 @@
         <button class="btn" id="btn-top">Top</button>
         <button class="btn" id="btn-side">Side</button>
         <button class="btn" id="btn-ride">Ride Halley</button>
+        <button class="btn" id="btn-flybys" aria-pressed="false">Flybys</button>
+        <select class="btn" id="flyby-target" aria-label="Flyby destination" hidden>
+            <option value="tour">Grand tour</option>
+        </select>
         <button class="btn" id="btn-speed">Speed ×1</button>
         <button class="btn" id="btn-time" aria-pressed="false">1986–2061</button>
     </div>
@@ -123,7 +130,7 @@
     </script>
 
     <script type="module">
-        import('./ride.js?v=planet-light-1').catch(() => document.body.classList.add('scene-fallback'));
+        import('./ride.js?v=flyby-1').catch(() => document.body.classList.add('scene-fallback'));
     </script>
 </body>
 </html>

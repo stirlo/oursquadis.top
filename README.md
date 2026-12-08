@@ -48,3 +48,15 @@ This project is licensed under the Mozilla Public License 2.0 - see the [LICENSE
 
 - Three.js community for their excellent documentation and examples
 - NASA for planetary textures and astronomical data
+
+## Close flybys
+
+Choose **Flybys** to tour the planets, Moon, Sun, asteroid belt and Halley.
+Pick a destination from the same controls to repeat its pass. A direct link
+such as `?flyby=Saturn&q=high` starts at that destination. **Ride Halley**
+returns to the comet's orbital camera.
+
+Close views layer procedural terrain relief, craters, cloud layers and
+bands onto the existing maps. The shader calculates ring and belt particle
+positions on the GPU, with a bounded particle budget per quality tier.
+The relative sizes and the surface imagery in the tour are illustrative.
