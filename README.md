@@ -60,3 +60,15 @@ Close views layer procedural terrain relief, craters, cloud layers and
 bands onto the existing maps. The shader calculates ring and belt particle
 positions on the GPU, with a bounded particle budget per quality tier.
 The relative sizes and the surface imagery in the tour are illustrative.
+
+At 1× the Grand tour runs in about eight minutes. Each destination has a
+36-second pass and transfers take four seconds. **Close up** skips to the
+limb of the current body. The speed selector controls the observing pass
+and scene motion. Transfers keep their own pace. **Sound** enables an
+original destination-based ambient score. Its motif uses a small optional
+WebAssembly module and an equivalent JavaScript implementation.
+
+The Sun is the light source throughout the scene. Its soft corona works
+in WebGL2. The Sun flyby can add extended-range WebGPU highlights where
+supported. Use `?flyby=Sun&hdr=1` to exercise the extended-range renderer
+or `?flyby=Sun&hdr=0` to stay with the standard-range corona.
