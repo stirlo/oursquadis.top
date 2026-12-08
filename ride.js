@@ -3,6 +3,9 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { atmosphere, ringMaterial } from './orbit-effects.js';
 import { eccentricAnomaly, elements, HALLEY_START, HALLEY_END, HALLEY_YEARS, TAU, YEAR_DAYS } from './orbits.js';
 import { createQuality, reducedMotion } from './quality.js';
+import { particleField } from './particles.js';
+import { landscape } from './landscapes.js';
+import { createFlybys } from './flybys.js';
 
 // ── Loading progress helper ──────────────────────────────────
 let loadProgress = 0;
@@ -14,14 +17,28 @@ function setProgress(p) {
 
 // ── Scene setup ──────────────────────────────────────────────
 const scene = new THREE.Scene();
+const orbitGuides = new THREE.Group();
+scene.add(orbitGuides);
 const camera = new THREE.PerspectiveCamera(60, innerWidth / innerHeight, 0.1, 100000);
 const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false });
 renderer.setSize(innerWidth, innerHeight);
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 document.body.appendChild(renderer.domElement);
+const particleFields = [];
+let currentTier = 'high';
+let currentScale = 1;
+const worlds = new Map();
+const worldClock = { value: 0 };
+function tuneFields() {
+    const ratio = Math.min(devicePixelRatio, 2) * currentScale;
+    renderer.setPixelRatio(ratio);
+    renderer.domElement.dataset.particles = String(particleFields.reduce((total, field) => total + field.tune(currentTier, ratio), 0));
+}
 const quality = createQuality((tier, scale) => {
     renderer.domElement.dataset.quality = tier;
-    renderer.setPixelRatio(Math.min(devicePixelRatio, 2) * scale);
+    currentTier = tier;
+    currentScale = scale;
+    tuneFields();
 });
 document.addEventListener('pointerdown', () => quality.interact());
 document.addEventListener('pointermove', () => quality.interact());
@@ -91,13 +108,48 @@ scene.add(sunLight);
 // ── Sun ───────────────────────────────────────────────────────
 const SUN_R = 100;
 const sunMat = new THREE.MeshBasicMaterial({ map: sunTex || undefined, color: sunTex ? 0xffffff : 0xffcc00 });
+const sunSurface = landscape(THREE, sunMat, 'Sun', SUN_R, 8, worldClock);
 const sun = new THREE.Mesh(new THREE.SphereGeometry(SUN_R, 64, 64), sunMat);
+worlds.set('Sun', { mesh: sun, radius: SUN_R, surface: sunSurface });
 scene.add(sun);
 scene.add(atmosphere(THREE, SUN_R * 1.08, 0xff8c37, 0.85));
 
 // ── Planet data ───────────────────────────────────────────────
 // [name, texture, radiusRatio vs Sun, semi-major axis AU, inclination°, hasRings]
 const DIST = 28; // AU → scene units multiplier
+const belt = particleField(THREE, {
+    seed: 45991, inner: SUN_R + 2.08 * DIST * 10, outer: SUN_R + 3.44 * DIST * 10,
+    color: 0xbfae97, belt: true,
+});
+scene.add(belt.points);
+particleFields.push(belt);
+
+/** Build irregular nearby silhouettes that give the belt pass a sense of speed. */
+const beltLandmark = new THREE.Group();
+const nearbyRocks = [];
+for (let i = 0; i < 12; i++) {
+    const radius = i === 0 ? 4.2 : 0.7 + (i % 5) * 0.53;
+    const geometry = new THREE.IcosahedronGeometry(radius, i === 0 ? 3 : 1);
+    const position = geometry.attributes.position;
+    for (let vertex = 0; vertex < position.count; vertex++) {
+        const x = position.getX(vertex), y = position.getY(vertex), z = position.getZ(vertex);
+        const warp = 0.87 + 0.16 * Math.sin(x * 3.1 + y * 2.7 + z * 9.1 + i)
+            + 0.17 * Math.cos(x * 5.1 - z * 6.3);
+        position.setXYZ(vertex, x * warp, y * warp * 0.82, z * warp);
+    }
+    geometry.computeVertexNormals();
+    const material = new THREE.MeshPhongMaterial({ color: 0xaf9279, shininess: 4, flatShading: i !== 0 });
+    const rock = new THREE.Mesh(geometry, material);
+    if (i) rock.position.set(Math.sin(i * 2.3) * (12 + i * 3.6), (i % 4 - 2) * 5.8, Math.cos(i * 2.3) * (12 + i * 2.1));
+    else {
+        rock.userData.name = 'Asteroid belt';
+        worlds.set('Asteroid belt', { mesh: rock, radius, surface: landscape(THREE, material, 'Moon', radius, 14, worldClock), rugged: true });
+    }
+    beltLandmark.add(rock);
+    nearbyRocks.push(rock);
+}
+beltLandmark.visible = false;
+scene.add(beltLandmark);
 const PLANETS = [
     ['Mercury', mercTex,  0.0035, 0.387, 7.0,  false],
     ['Venus',   venusTex, 0.0087, 0.723, 3.4,  false],
@@ -148,6 +200,8 @@ const nucleus = new THREE.Mesh(
 nucleus.userData.name = "Halley's Comet";
 comet.add(nucleus);
 meshes.push(nucleus);
+worlds.set('Halley', { mesh: nucleus, radius: 5.5,
+    surface: landscape(THREE, nucleus.material, 'Moon', 4.4, 83, worldClock), rugged: true });
 
 const coma = new THREE.Mesh(
     new THREE.SphereGeometry(13, 24, 24),
@@ -186,7 +240,7 @@ for (let i = 0; i <= 360; i++) {
         planeZ * Math.cos(HALLEY_INCLINATION)
     ));
 }
-scene.add(new THREE.LineLoop(
+orbitGuides.add(new THREE.LineLoop(
     new THREE.BufferGeometry().setFromPoints(halleyOrbitPoints),
     new THREE.LineBasicMaterial({ color: 0x63dff2, transparent: true, opacity: 0.34 })
 ));
@@ -239,7 +293,8 @@ PLANETS.forEach(([name, texture, ratio, au, inclination], planetIndex) => {
     const axis = new THREE.Group();
     orbit.rotation.x = THREE.MathUtils.degToRad(inclination);
     axis.rotation.z = THREE.MathUtils.degToRad(tilt);
-    scene.add(orbitLine(distance, inclination, eccentricity), orbit);
+    orbitGuides.add(orbitLine(distance, inclination, eccentricity));
+    scene.add(orbit);
     orbit.add(center);
     center.add(axis);
 
@@ -247,6 +302,7 @@ PLANETS.forEach(([name, texture, ratio, au, inclination], planetIndex) => {
         map: texture || undefined, color: texture ? 0xffffff : 0x888888, shininess: 12,
     }));
     mesh.userData.name = name;
+    worlds.set(name, { mesh, radius, surface: landscape(THREE, mesh.material, name, radius, planetIndex + 1, worldClock) });
     axis.add(mesh);
     meshes.push(mesh);
     if (air[name]) axis.add(atmosphere(THREE, radius * 1.055, air[name], 0.52));
@@ -258,6 +314,10 @@ PLANETS.forEach(([name, texture, ratio, au, inclination], planetIndex) => {
         const rings = new THREE.Mesh(new THREE.RingGeometry(inner, outer, 128), ringMaterial(THREE, inner, outer, color, opacity));
         rings.rotation.x = -Math.PI / 2;
         axis.add(rings);
+        const particles = particleField(THREE, { seed: 311 + planetIndex * 145, inner, outer, color,
+            fraction: name === 'Saturn' ? 1 : 0.065, gap: name === 'Saturn' });
+        axis.add(particles.points);
+        particleFields.push(particles);
     }
 
     const moons = satellites.map(([moonName, moonRatio, radiusScale, period, color], moonIndex) => {
@@ -265,6 +325,10 @@ PLANETS.forEach(([name, texture, ratio, au, inclination], planetIndex) => {
             color, emissive: color, emissiveIntensity: 0.12, map: moonName === 'Moon' ? moonTex || undefined : undefined,
         }));
         moon.userData.name = moonName;
+        if (moonName === 'Moon') {
+            worlds.set(moonName, { mesh: moon, radius: Math.max(radius * moonRatio, 0.18),
+                surface: landscape(THREE, moon.material, moonName, radius * moonRatio, 28, worldClock) });
+        }
         const orbitRadius = radius * radiusScale;
         const trace = orbitLine(orbitRadius, 0, 0, color, 0);
         trace.visible = false;
@@ -275,6 +339,7 @@ PLANETS.forEach(([name, texture, ratio, au, inclination], planetIndex) => {
     bodies.push({ mesh, center, distance, eccentricity, period: au ** 1.5, day, phase: planetIndex * 2.17, moons });
 });
 
+tuneFields();
 setProgress(95);
 
 // ── Tooltip ───────────────────────────────────────────────────
@@ -339,15 +404,65 @@ const rideLookTarget = new THREE.Vector3();
 const rideSide = new THREE.Vector3();
 const worldUp = new THREE.Vector3(0, 1, 0);
 let rideMode = false;
+let flybyMode = false;
+let detailedWorld;
+const flybyButton = document.querySelector('#btn-flybys');
+const flybyTarget = document.querySelector('#flyby-target');
+const detailedSphere = new THREE.SphereGeometry(1, 168, 112);
+const detailDestinations = ['Sun','Mercury','Venus','Earth','Moon','Mars','Asteroid belt','Jupiter','Saturn','Uranus','Neptune','Halley'];
+for (const name of detailDestinations) flybyTarget.add(new Option(name, name));
+
+function showWorld(name) {
+    if (detailedWorld) {
+        if (detailedWorld.geometry) {
+            detailedWorld.mesh.geometry = detailedWorld.geometry;
+            detailedWorld.mesh.scale.setScalar(1);
+        }
+        detailedWorld.surface.setApproach(0);
+    }
+    detailedWorld = worlds.get(name);
+    beltLandmark.visible = name === 'Asteroid belt';
+    if (!detailedWorld || detailedWorld.rugged) return;
+    detailedWorld.geometry = detailedWorld.mesh.geometry;
+    detailedWorld.mesh.geometry = detailedSphere;
+    detailedWorld.mesh.scale.setScalar(detailedWorld.radius);
+}
+const flybys = createFlybys(THREE, camera, worlds, flybyTarget, modeLabel, showWorld);
+function beginFlyby(choice = 'tour') {
+    rideMode = false;
+    flybyMode = true;
+    orbitGuides.visible = false;
+    controls.enabled = false;
+    rideButton.textContent = 'Ride Halley';
+    flybyButton.setAttribute('aria-pressed', 'true');
+    flybyTarget.hidden = false;
+    camera.fov = innerWidth <= 560 ? 73 : 62;
+    camera.updateProjectionMatrix();
+    setActive('btn-flybys');
+    flybys.begin(choice);
+}
+flybyButton.addEventListener('click', () => {
+    if (flybyMode) {
+        document.querySelector('#btn-free').click();
+        return;
+    }
+    beginFlyby();
+});
+flybyTarget.addEventListener('change', () => beginFlyby(flybyTarget.value));
 
 function setActive(id) {
-    ['btn-free','btn-top','btn-side','btn-ride'].forEach(b =>
+    ['btn-free','btn-top','btn-side','btn-ride','btn-flybys'].forEach(b =>
         document.getElementById(b).classList.toggle('active', b === id));
 }
 
 /** Return camera control to the visitor without changing its current position. */
 function leaveRide(activePreset) {
     rideMode = false;
+    if (flybyMode) flybys.stop();
+    flybyMode = false;
+    orbitGuides.visible = true;
+    flybyTarget.hidden = true;
+    flybyButton.setAttribute('aria-pressed', 'false');
     controls.enabled = true;
     camera.up.copy(worldUp);
     camera.fov = 60;
@@ -388,6 +503,7 @@ rideButton.addEventListener('click', () => {
         leaveRide('btn-free');
         return;
     }
+    if (flybyMode) leaveRide('btn-ride');
     rideMode = true;
     controls.enabled = false;
     camera.fov = 72;
@@ -410,6 +526,7 @@ let last = 0;
 let renderedAt = 0;
 let work = 0;
 let contextLost = false;
+const worldPosition = new THREE.Vector3();
 
 /** Advance analytic orbits and replace under-sampled moons with orbit traces. */
 function animate(now) {
@@ -451,17 +568,37 @@ function animate(now) {
             const rate = Math.abs(deltaYears * YEAR_DAYS * TAU / period);
             const blend = THREE.MathUtils.smoothstep(rate, Math.PI / 9, Math.PI / 6);
             moon.position.set(Math.cos(theta) * orbitRadius, 0, Math.sin(theta) * orbitRadius);
-            moon.scale.setScalar(1 - blend);
-            moon.visible = blend < 0.99;
-            trace.visible = blend > 0.01;
+            const closePass = flybyMode && detailedWorld?.mesh === moon;
+            moon.scale.setScalar(closePass ? detailedWorld.radius : 1 - blend);
+            moon.visible = closePass || blend < 0.99;
+            trace.visible = !flybyMode && blend > 0.01;
             trace.material.opacity = blend * 0.42;
         });
     });
-    if (rideMode) updateRideCamera(dt);
+    worldClock.value += dt * motion * (timelapse ? 2.2 : 1);
+    for (const field of particleFields) field.tick(worldClock.value);
+    if (flybyMode) {
+        const theta = worldClock.value * 0.028;
+        const beltRadius = SUN_R + 2.69 * DIST * 10;
+        beltLandmark.position.set(Math.cos(theta) * beltRadius, 3, Math.sin(theta) * beltRadius);
+        if (beltLandmark.visible) {
+            for (let i = 0; i < nearbyRocks.length; i++) {
+                nearbyRocks[i].rotation.x += dt * motion * (0.13 + i * 0.013);
+                nearbyRocks[i].rotation.y += dt * motion * 0.19;
+            }
+        }
+        flybys.update(dt, reducedMotion.matches);
+        if (detailedWorld) {
+            const close = 1 - THREE.MathUtils.smoothstep(camera.position.distanceTo(detailedWorld.mesh.getWorldPosition(worldPosition)) / detailedWorld.radius, 1.3, 3.8);
+            detailedWorld.surface.setApproach(close);
+        }
+    } else if (rideMode) updateRideCamera(dt);
     else controls.update();
     renderer.render(scene, camera);
     work = performance.now() - start;
 }
+const initialFlyby = new URLSearchParams(location.search).get('flyby');
+if (initialFlyby === 'tour' || worlds.has(initialFlyby)) beginFlyby(initialFlyby);
 if (!document.hidden) frame = requestAnimationFrame(animate);
 document.addEventListener('visibilitychange', () => {
     cancelAnimationFrame(frame);
