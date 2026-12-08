@@ -5,7 +5,9 @@ import { eccentricAnomaly, elements, HALLEY_START, HALLEY_END, HALLEY_YEARS, TAU
 import { createQuality, reducedMotion } from './quality.js';
 import { particleField } from './particles.js';
 import { landscape } from './landscapes.js';
-import { createFlybys } from './flybys.js';
+import { createFlybys } from './flybys.js?v=slow-tour-1';
+import { createSoundtrack } from './soundtrack.js';
+import { solarCorona, tintSky } from './solar-light.js';
 
 // ── Loading progress helper ──────────────────────────────────
 let loadProgress = 0;
@@ -94,7 +96,7 @@ setProgress(80);
 if (milkyTex) {
     const bg = new THREE.Mesh(
         new THREE.SphereGeometry(50000, 64, 64),
-        new THREE.MeshBasicMaterial({ map: milkyTex, side: THREE.BackSide, depthWrite: false })
+        tintSky(new THREE.MeshBasicMaterial({ map: milkyTex, side: THREE.BackSide, depthWrite: false }))
     );
     scene.add(bg);
 }
@@ -112,7 +114,12 @@ const sunSurface = landscape(THREE, sunMat, 'Sun', SUN_R, 8, worldClock);
 const sun = new THREE.Mesh(new THREE.SphereGeometry(SUN_R, 64, 64), sunMat);
 worlds.set('Sun', { mesh: sun, radius: SUN_R, surface: sunSurface });
 scene.add(sun);
-scene.add(atmosphere(THREE, SUN_R * 1.08, 0xff8c37, 0.85));
+const corona = solarCorona(THREE, SUN_R, worldClock);
+scene.add(corona);
+let drawSolarHDR;
+void import('./solar-hdr.js').then(({ createSolarHDR }) => createSolarHDR(THREE, camera, sun, SUN_R))
+    .then(draw => { drawSolarHDR = draw; }).catch(() => {});
+const soundtrack = createSoundtrack(document.querySelector('#btn-sound'));
 
 // ── Planet data ───────────────────────────────────────────────
 // [name, texture, radiusRatio vs Sun, semi-major axis AU, inclination°, hasRings]
@@ -408,11 +415,14 @@ let flybyMode = false;
 let detailedWorld;
 const flybyButton = document.querySelector('#btn-flybys');
 const flybyTarget = document.querySelector('#flyby-target');
+const flybyOptions = document.querySelector('#flyby-options');
+const flybySpeed = document.querySelector('#flyby-speed');
 const detailedSphere = new THREE.SphereGeometry(1, 168, 112);
 const detailDestinations = ['Sun','Mercury','Venus','Earth','Moon','Mars','Asteroid belt','Jupiter','Saturn','Uranus','Neptune','Halley'];
 for (const name of detailDestinations) flybyTarget.add(new Option(name, name));
 
 function showWorld(name) {
+    soundtrack.destination(name);
     if (detailedWorld) {
         if (detailedWorld.geometry) {
             detailedWorld.mesh.geometry = detailedWorld.geometry;
@@ -431,15 +441,16 @@ const flybys = createFlybys(THREE, camera, worlds, flybyTarget, modeLabel, showW
 function beginFlyby(choice = 'tour') {
     rideMode = false;
     flybyMode = true;
+    document.body.classList.add('flyby-active');
     orbitGuides.visible = false;
     controls.enabled = false;
     rideButton.textContent = 'Ride Halley';
     flybyButton.setAttribute('aria-pressed', 'true');
-    flybyTarget.hidden = false;
+    flybyOptions.hidden = false;
     camera.fov = innerWidth <= 560 ? 73 : 62;
     camera.updateProjectionMatrix();
     setActive('btn-flybys');
-    flybys.begin(choice);
+    flybys.begin(choice, reducedMotion.matches);
 }
 flybyButton.addEventListener('click', () => {
     if (flybyMode) {
@@ -449,6 +460,8 @@ flybyButton.addEventListener('click', () => {
     beginFlyby();
 });
 flybyTarget.addEventListener('change', () => beginFlyby(flybyTarget.value));
+flybySpeed.addEventListener('change', () => flybys.setRate(Number(flybySpeed.value)));
+document.querySelector('#btn-close-up').addEventListener('click', () => flybys.closeUp(reducedMotion.matches));
 
 function setActive(id) {
     ['btn-free','btn-top','btn-side','btn-ride','btn-flybys'].forEach(b =>
@@ -460,8 +473,9 @@ function leaveRide(activePreset) {
     rideMode = false;
     if (flybyMode) flybys.stop();
     flybyMode = false;
+    document.body.classList.remove('flyby-active');
     orbitGuides.visible = true;
-    flybyTarget.hidden = true;
+    flybyOptions.hidden = true;
     flybyButton.setAttribute('aria-pressed', 'false');
     controls.enabled = true;
     camera.up.copy(worldUp);
@@ -536,11 +550,13 @@ function animate(now) {
     const fps = quality.frame(now, interval, work);
     if (now - renderedAt < 1000 / fps - 1) return;
     const start = performance.now();
-    const dt = renderedAt ? Math.min((now - renderedAt) / 1000, 0.1) : 0;
+    const cameraDt = renderedAt ? Math.min((now - renderedAt) / 1000, 0.25) : 0;
+    const dt = Math.min(0.1, cameraDt);
     renderedAt = now;
     const motion = reducedMotion.matches ? 0.3 : 1;
     speedMult += (speedTarget - speedMult) * (1 - Math.exp(-3 * dt));
-    let deltaYears = dt * 0.012 * speedMult * motion;
+    const cameraPace = flybyMode ? flybys.sceneRate : 1;
+    let deltaYears = dt * motion * (flybyMode ? 0.00043 * cameraPace : 0.012 * speedMult);
     if (timelapse) {
         const previous = timelapse.progress;
         timelapse.progress = Math.min(1, previous + dt / 60);
@@ -552,7 +568,7 @@ function animate(now) {
         if (timelapse.progress >= 1) endTimelapse();
     } else {
         years += deltaYears;
-        updateHalley(dt * speedMult * motion);
+        updateHalley(dt * motion * (flybyMode ? 0.11 * cameraPace : speedMult));
     }
     sun.rotation.y += Math.min(0.12, deltaYears * YEAR_DAYS * TAU / 27);
     bodies.forEach(body => {
@@ -575,7 +591,7 @@ function animate(now) {
             trace.material.opacity = blend * 0.42;
         });
     });
-    worldClock.value += dt * motion * (timelapse ? 2.2 : 1);
+    worldClock.value += dt * motion * (timelapse ? 2.2 : flybyMode ? 0.55 * cameraPace : 1);
     for (const field of particleFields) field.tick(worldClock.value);
     if (flybyMode) {
         const theta = worldClock.value * 0.028;
@@ -587,20 +603,24 @@ function animate(now) {
                 nearbyRocks[i].rotation.y += dt * motion * 0.19;
             }
         }
-        flybys.update(dt, reducedMotion.matches);
+        flybys.update(cameraDt, reducedMotion.matches);
         if (detailedWorld) {
             const close = 1 - THREE.MathUtils.smoothstep(camera.position.distanceTo(detailedWorld.mesh.getWorldPosition(worldPosition)) / detailedWorld.radius, 1.3, 3.8);
             detailedWorld.surface.setApproach(close);
         }
     } else if (rideMode) updateRideCamera(dt);
     else controls.update();
+    corona.quaternion.copy(camera.quaternion);
     renderer.render(scene, camera);
+    drawSolarHDR?.(now, worldClock.value, flybyMode && detailedWorld?.mesh === sun && modeLabel.dataset.stage !== 'Transfer');
+    soundtrack.tick();
     work = performance.now() - start;
 }
 const initialFlyby = new URLSearchParams(location.search).get('flyby');
 if (initialFlyby === 'tour' || worlds.has(initialFlyby)) beginFlyby(initialFlyby);
 if (!document.hidden) frame = requestAnimationFrame(animate);
 document.addEventListener('visibilitychange', () => {
+    soundtrack.visibility(document.hidden);
     cancelAnimationFrame(frame);
     last = renderedAt = 0;
     quality.reset();
